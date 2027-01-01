@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>لوحة تحكم ذاكرلي</title>
+  <style>
+    :root { --bg:#0b1020; --card:#131a30; --border:rgba(255,255,255,0.12); --text:#eef2ff; --muted:#9aa6c8; --accent:#6c63ff; --accent2:#00d4aa; }
+    * { box-sizing:border-box; font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif; }
+    body { margin:0; min-height:100vh; background:var(--bg); color:var(--text); padding:20px; }
+    .lock { max-width:380px; margin:12vh auto; background:var(--card); border:1px solid var(--border); border-radius:18px; padding:24px; text-align:center; }
+    .lock input { width:100%; padding:12px; border-radius:10px; border:1px solid var(--border); background:#0c1122; color:#fff; margin:12px 0; }
+    .lock button { width:100%; padding:12px; border-radius:10px; border:0; background:var(--accent); color:#fff; font-weight:700; cursor:pointer; }
+    .panel { max-width:1040px; margin:0 auto; display:none; }
+    .panel.open { display:block; }
+    .top { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:18px; }
+    .chat-grid { display:grid; grid-template-columns:260px 1fr; gap:14px; min-height:460px; background:var(--card); border:1px solid var(--border); border-radius:18px; padding:14px; }
+    .threads { border:1px solid var(--border); border-radius:12px; padding:8px; background:#0c1122; overflow-y:auto; }
+    .msgs-wrap { display:flex; flex-direction:column; border:1px solid var(--border); border-radius:12px; background:#0c1122; overflow:hidden; }
+    .msgs { flex:1; padding:14px; overflow-y:auto; display:flex; flex-direction:column; gap:8px; }
+    .reply-form { display:flex; gap:8px; padding:10px; border-top:1px solid var(--border); }
+    .reply-form input { flex:1; padding:10px 12px; border-radius:10px; border:1px solid var(--border); background:#141b33; color:#fff; }
+    .reply-form button { padding:0 18px; border-radius:10px; border:0; background:var(--accent2); color:#061318; font-weight:700; cursor:pointer; }
+    @media (max-width:720px) { .chat-grid { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <div class="lock" id="lockBox">
+    <h2>دخول لوحة التحكم</h2>
+    <p style="color:var(--muted);font-size:13px;">أدخل كلمة مرور الإدارة لفتح صندوق الرسائل.</p>
+    <input id="passInput" type="password" placeholder="كلمة المرور" />
+    <button id="loginBtn" type="button">دخول</button>
+    <div id="errMsg" style="color:#ff6b81;font-size:12px;margin-top:8px;"></div>
+  </div>
+
+  <div class="panel" id="panelBox">
+    <div class="top">
+      <div>
+        <h1 style="margin:0;">لوحة تحكم ذاكرلي</h1>
+        <small id="adminStatus" style="color:var(--muted);">جاري التحميل...</small>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <a href="./support-chat.html" style="padding:8px 14px;border-radius:10px;background:#1e294a;color:#fff;text-decoration:none;font-size:13px;">فتح صفحة الشات</a>
+        <button id="refreshBtn" type="button" style="padding:8px 14px;border-radius:10px;border:0;background:var(--accent);color:#fff;cursor:pointer;">تحديث</button>
+      </div>
+    </div>
+
+    <div class="chat-grid">
+      <div class="threads" id="threadsList"></div>
+      <div class="msgs-wrap">
+        <div class="msgs" id="threadMessages"></div>
+        <form class="reply-form" id="replyForm">
+          <input id="replyInput" type="text" placeholder="اكتب ردك على الطالب..." required />
+          <button type="submit">رد</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    const EXPECTED_HASH = "cd2b73ba19d6523a8b59c27d19cec918702932b8b691bb6e73ad469c78487f13";
+    const STORAGE_KEY = "zakerly_support_threads_v1";
+
+    async function sha256(text) {
+      const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    const lockBox = document.getElementById("lockBox");
+    const panelBox = document.getElementById("panelBox");
+    const passInput = document.getElementById("passInput");
+    const loginBtn = document.getElementById("loginBtn");
+    const errMsg = document.getElementById("errMsg");
+
+    function unlock() {
+      lockBox.style.display = "none";
+      panelBox.classList.add("open");
+      initChat();
+    }
+
+    loginBtn.addEventListener("click", async () => {
+      const h = await sha256(passInput.value);
+      if (h === EXPECTED_HASH) {
+        sessionStorage.setItem("zakerly_adm_ok", "1");
+        unlock();
+      } else {
+        errMsg.textContent = "كلمة المرور غير صحيحة.";
+      }
+    });
+
+    if (sessionStorage.getItem("zakerly_adm_ok") === "1") unlock();
+
+    async function initChat() {
+      const threadsListEl = document.getElementById("threadsList");
+      const threadMessagesEl = document.getElementById("threadMessages");
+      const replyFormEl = document.getElementById("replyForm");
+      const replyInputEl = document.getElementById("replyInput");
+      const statusEl = document.getElementById("adminStatus");
+      const refreshBtn = document.getElementById("refreshBtn");
+
+      let activeThreadId = null, db = null, firebaseMod = null;
+      try {
+        const syncMod = await import("./firebase-sync.js");
+        db = await syncMod.initFirebase?.();
+        if (db) {
+          firebaseMod = await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js");
+          statusEl.textContent = "متصل بـ Firebase Firestore";
+        }
+      } catch {}
+      if (!db) statusEl.textContent = "وضع محلي (نفس المتصفح)";
+
+      const readLocal = () => JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+      const writeLocal = (d) => localStorage.setItem(STORAGE_KEY, JSON.stringify(d));
+      const esc = (s) => String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+
+      function renderActive(thread) {
+        if (!thread) { threadMessagesEl.innerHTML = ""; return; }
+        threadMessagesEl.innerHTML = (thread.messages || []).map(m => {
+          const isAdmin = m.sender === "admin";
+          return `<div style="align-self:${isAdmin ? "flex-end" : "flex-start"};max-width:80%;padding:9px 12px;border-radius:12px;background:${isAdmin ? "#1a2f33" : "#24315c"};font-size:13px;"><div>${esc(m.text)}</div><div style="font-size:10px;color:#9aa6c8;margin-top:3px;">${isAdmin ? "أنت (الأدمن)" : esc(m.name || "طالب")}</div></div>`;
+        }).join("");
+        threadMessagesEl.scrollTop = threadMessagesEl.scrollHeight;
+      }
+
+      function renderThreads(map) {
+        const list = Object.values(map || {}).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        if (!list.length) {
+          threadsListEl.innerHTML = `<div style="color:#9aa6c8;font-size:13px;padding:8px;">لا توجد رسائل بعد.</div>`;
+          threadMessagesEl.innerHTML = "";
+          return;
+        }
+        if (!activeThreadId || !map[activeThreadId]) activeThreadId = list[0].threadId;
+        threadsListEl.innerHTML = list.map(t => {
+          const sel = t.threadId === activeThreadId;
+          const last = t.messages?.[t.messages.length - 1]?.text || "";
+          return `<button data-tid="${t.threadId}" type="button" style="width:100%;text-align:right;padding:10px;margin-bottom:6px;border-radius:10px;border:1px solid ${sel ? "#6c63ff" : "transparent"};background:${sel ? "#1a2444" : "#12192e"};color:#eef2ff;cursor:pointer;"><div style="font-weight:700;font-size:13px;">${esc(t.studentName || "طالب")} ${t.unreadAdmin ? `<span style="color:#00d4aa;">(${t.unreadAdmin})</span>` : ""}</div><div style="font-size:11px;color:#9aa6c8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(last)}</div></button>`;
+        }).join("");
+        threadsListEl.querySelectorAll("button[data-tid]").forEach(btn => {
+          btn.addEventListener("click", () => { activeThreadId = btn.dataset.tid; renderThreads(map); renderActive(map[activeThreadId]); });
+        });
+        renderActive(map[activeThreadId]);
+      }
+
+      replyFormEl.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const text = replyInputEl.value.trim();
+        if (!text || !activeThreadId) return;
+        replyInputEl.value = "";
+        const msg = { id: "a_" + Date.now(), sender: "admin", name: "الإدارة", text, createdAt: Date.now() };
+        const threads = readLocal();
+        const t = threads[activeThreadId] || { threadId: activeThreadId, messages: [] };
+        t.messages = t.messages || []; t.messages.push(msg); t.updatedAt = Date.now(); t.unreadAdmin = 0;
+        threads[activeThreadId] = t; writeLocal(threads); renderThreads(threads);
+        if (db && firebaseMod) {
+          const { doc, setDoc, arrayUnion } = firebaseMod;
+          await setDoc(doc(db, "support_chats", activeThreadId), { updatedAt: Date.now(), unreadAdmin: 0, messages: arrayUnion(msg) }, { merge: true });
+        }
+      });
+
+      if (db && firebaseMod) {
+        const { collection, onSnapshot } = firebaseMod;
+        onSnapshot(collection(db, "support_chats"), (snap) => {
+          const map = {}; snap.forEach(d => { map[d.id] = d.data(); });
+          writeLocal(map); renderThreads(map);
+        });
+      } else {
+        refreshBtn.addEventListener("click", () => renderThreads(readLocal()));
+        window.addEventListener("storage", (e) => { if (e.key === STORAGE_KEY) renderThreads(readLocal()); });
+        renderThreads(readLocal());
+      }
+    }
+  </script>
+</body>
+</html>

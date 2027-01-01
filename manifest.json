@@ -1,0 +1,10 @@
+{
+  "name": "ذاكرلي — منصة المذاكرة الذكية",
+  "short_name": "ذاكرلي",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0c1020",
+  "theme_color": "#6c63ff",
+  "dir": "rtl",
+  "lang": "ar"
+}

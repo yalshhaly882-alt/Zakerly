@@ -1,0 +1,4 @@
+Zakerly Complete Bundle v4
+==========================
+Admin Password: ZakerlyAdmin#2027
+SHA-256:        cd2b73ba19d6523a8b59c27d19cec918702932b8b691bb6e73ad469c78487f13
